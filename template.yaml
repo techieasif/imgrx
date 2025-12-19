@@ -1,0 +1,109 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: imgrx - Serverless Image Processing Service
+
+Globals:
+  Function:
+    Timeout: 30
+    MemorySize: 512
+    Tracing: Active
+
+Parameters:
+  S3BucketName:
+    Type: String
+    Default: imgrx-cache
+    Description: S3 bucket name for caching processed images
+
+Resources:
+  # S3 Bucket for caching processed images (public read)
+  ImageCacheBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Ref S3BucketName
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: false
+        BlockPublicPolicy: false
+        IgnorePublicAcls: false
+        RestrictPublicBuckets: false
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders:
+              - '*'
+            AllowedMethods:
+              - GET
+              - HEAD
+            AllowedOrigins:
+              - '*'
+            MaxAge: 3600
+
+  # Bucket policy for public read access
+  ImageCacheBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ImageCacheBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: PublicReadGetObject
+            Effect: Allow
+            Principal: '*'
+            Action: s3:GetObject
+            Resource: !Sub 'arn:aws:s3:::${ImageCacheBucket}/*'
+
+  # Lambda function
+  ImgrxFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: rust-cargolambda
+    Properties:
+      FunctionName: imgrx
+      Description: Image processing and caching service
+      CodeUri: .
+      Handler: bootstrap
+      Runtime: provided.al2023
+      Architectures:
+        - arm64
+      Environment:
+        Variables:
+          IMGRX_S3_BUCKET: !Ref ImageCacheBucket
+          IMGRX_S3_REGION: !Ref AWS::Region
+          IMGRX_FETCH_TIMEOUT: '10'
+          RUST_LOG: info
+      Policies:
+        - S3CrudPolicy:
+            BucketName: !Ref ImageCacheBucket
+      Events:
+        ApiEvent:
+          Type: HttpApi
+          Properties:
+            Path: /{proxy+}
+            Method: GET
+            ApiId: !Ref ImgrxApi
+
+  # HTTP API Gateway
+  ImgrxApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: prod
+      Description: imgrx API Gateway
+      CorsConfiguration:
+        AllowOrigins:
+          - '*'
+        AllowMethods:
+          - GET
+          - OPTIONS
+        AllowHeaders:
+          - '*'
+
+Outputs:
+  ApiEndpoint:
+    Description: API Gateway endpoint URL
+    Value: !Sub 'https://${ImgrxApi}.execute-api.${AWS::Region}.amazonaws.com/prod'
+
+  S3BucketUrl:
+    Description: S3 bucket URL for cached images
+    Value: !Sub 'https://${ImageCacheBucket}.s3.${AWS::Region}.amazonaws.com'
+
+  FunctionArn:
+    Description: Lambda function ARN
+    Value: !GetAtt ImgrxFunction.Arn

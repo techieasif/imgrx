@@ -1,0 +1,6 @@
+[toolchain]
+# Cursor/rust-analyzer proc-macro expander may lag behind the latest Rust metadata format.
+# Pinning avoids "unsupported metadata version 10" when loading proc-macro dylibs.
+channel = "1.91.0"
+components = ["cargo", "clippy", "rustfmt", "rust-src"]
+
